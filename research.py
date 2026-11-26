@@ -37,7 +37,7 @@ def features_a(close: pd.DataFrame) -> dict[str, pd.DataFrame]:
     return f
 
 
-def score_a(feats, weights, dates, mask, sectors=None) -> pd.DataFrame:
+def score_a(feats, weights, dates, mask, sectors=None, dirs=None) -> pd.DataFrame:
     """Percentil de cada senal SOLO entre miembros de esa fecha; promedio ponderado.
     sectors != None -> percentil dentro del sector (version sector-neutral)."""
     num, den = None, 0.0
@@ -52,7 +52,7 @@ def score_a(feats, weights, dates, mask, sectors=None) -> pd.DataFrame:
             for g in sec.unique():
                 cols = sec.index[sec == g]
                 r[cols] = x[cols].rank(axis=1, pct=True) * 100
-        r = (r if DIRS[k] > 0 else 100 - r).where(elig).fillna(50).where(elig)
+        r = (r if (dirs or DIRS)[k] > 0 else 100 - r).where(elig).fillna(50).where(elig)
         num = r * w if num is None else num + r * w
         den += w
     return num / den
@@ -181,3 +181,69 @@ def study_b(close, volume, bench, mask_fn, sectors, top_n=20, cost_bps=10.0, gri
     out["construccion"] = construction_table(S["Compuesto (precio)"], close, bench, top_n, cost_bps, sectors, ppy)
     out["t_crit"] = t_crit
     return out
+
+
+# ---------------------------------------------------------------- CALIBRACION: score -> probabilidad
+# Traduce un score de precio a "en el pasado, las acciones con este score le ganaron al SPY X% de las veces".
+# Solo para scores que se pueden reconstruir hacia atras con precios (Corto y Momentum); el de mediano y
+# largo plazo usan fundamentales de hoy y no se pueden calibrar con datos gratuitos.
+CALIB = {
+    "Corto": {"pesos": {c: w for c, _, w, _ in sm.HORIZONTES["Corto"]["partes"]},
+              "dirs": {c: d for c, d, _, _ in sm.HORIZONTES["Corto"]["partes"]}, "horizontes": [21, 63]},
+    "Momentum": {"pesos": dict(sm.MOM_PESOS), "dirs": dict(sm.MOM_DIRS), "horizontes": [126, 252]},
+}
+BINS = [0, 20, 40, 60, 80, 100.01]
+BIN_LAB = ["0-20", "20-40", "40-60", "60-80", "80-100"]
+
+
+def calibrate(close, bench, mask_fn, sectors, every: int = 21) -> dict:
+    """Score sector-neutral (igual que en la app) en cada fecha mensual -> exceso vs SPY h dias despues,
+    con entrada al dia siguiente. Tasa de acierto por rango de score, total y por mitades (estabilidad)."""
+    feats = features_a(close)
+    idx = close.index
+    dates = bt.rebalance_dates(idx, every=every)
+    mask = mask_fn(dates)
+    cff = close.ffill()
+    out = {"generado": f"{pd.Timestamp.today():%Y-%m-%d}", "desde": f"{dates[0]:%Y-%m-%d}",
+           "hasta": f"{dates[-1]:%Y-%m-%d}", "scores": {}}
+    for nombre, cfg in CALIB.items():
+        S = score_a(feats, cfg["pesos"], dates, mask, sectors, cfg["dirs"])
+        out["scores"][nombre] = {}
+        for h in cfg["horizontes"]:
+            filas = []
+            for d in S.index:
+                p = idx.get_loc(d)
+                e0, e1 = p + 1, p + 1 + h
+                if e1 >= len(idx):
+                    break
+                s = S.loc[d].dropna()
+                p0 = close.iloc[e0].reindex(s.index)
+                f = cff.iloc[e1].reindex(s.index) / p0 - 1
+                exc = f - (bench.iloc[e1] / bench.iloc[e0] - 1)
+                ok = exc.notna() & p0.notna()
+                filas.append(pd.DataFrame({"fecha": d, "score": s[ok], "exc": exc[ok]}))
+            if not filas:
+                continue
+            t = pd.concat(filas)
+            t["bin"] = pd.cut(t["score"], BINS, labels=BIN_LAB, right=False)
+            corte = t["fecha"].sort_values().iloc[len(t) // 2]
+            tab = {}
+            for b, g in t.groupby("bin", observed=True):
+                tab[str(b)] = {"prob": float((g["exc"] > 0).mean()), "exc_mediano": float(g["exc"].median()),
+                               "exc_prom": float(g["exc"].mean()), "n": int(len(g)),
+                               "fechas": int(g["fecha"].nunique()),
+                               "prob_1a_mitad": float((g.loc[g["fecha"] < corte, "exc"] > 0).mean()),
+                               "prob_2a_mitad": float((g.loc[g["fecha"] >= corte, "exc"] > 0).mean())}
+            out["scores"][nombre][str(h)] = {"base": float((t["exc"] > 0).mean()), "bins": tab,
+                                             "ic": float(np.nanmean([g["score"].corr(g["exc"], method="spearman")
+                                                               for _, g in t.groupby("fecha")]))}
+    return out
+
+
+def prob_lookup(calib: dict | None, nombre: str, h: int, score) -> dict | None:
+    try:
+        b = BIN_LAB[int(np.digitize([float(score)], BINS[1:-1])[0])]
+        c = calib["scores"][nombre][str(h)]
+        return {**c["bins"][b], "bin": b, "base": c["base"], "ic": c["ic"]}
+    except Exception:
+        return None

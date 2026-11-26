@@ -52,6 +52,10 @@ def _fake(mp):
         income_stmt = pd.DataFrame({pd.Timestamp("2024-12-31"): [1e11, 2e10], pd.Timestamp("2025-12-31"): [1.1e11, 2.3e10]},
                                    index=["Total Revenue", "Net Income"])
     mp.setattr(yf, "Ticker", FakeT)
+    import econ
+    g = np.random.default_rng(9)
+    ff = pd.DataFrame(g.normal(0, .008, (days, 6)), idx, ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "Mom"]).assign(RF=.0001)
+    mp.setattr(econ, "load_ff", lambda *a, **k: ff)
 
 
 def _click(at, label):
@@ -85,4 +89,12 @@ def test_app(monkeypatch):
     [sb for sb in at.selectbox if sb.label == "Años de prueba"][0].set_value(5)
     _click(at, "⏳ Correr estudio A")
     _click(at, "🧪 Correr estudio B")
-    assert "A" in at.session_state and "B" in at.session_state
+    _click(at, "🎲 Calcular calibración")
+    assert "A" in at.session_state and "B" in at.session_state and "CAL" in at.session_state
+    # vuelve a analizar: ya hay calibracion -> aparece la probabilidad; secciones nuevas presentes
+    at.text_input[0].set_value("AAPL"); _click(at, "🎯 Analizar")
+    subs = [str(h.value) for h in at.subheader]
+    assert any("Rango de escenarios" in x for x in subs) and any("ADN de factores" in x for x in subs)
+    # diseño de prueba
+    at.sidebar.toggle[0].set_value(True); at.run(timeout=900)
+    assert not at.exception

@@ -18,6 +18,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import data
+import econ
 import sec_data
 import factors as fx
 import backtest as bt
@@ -27,9 +28,9 @@ import screener as sc
 
 # Streamlit Cloud a veces actualiza score_app.py pero deja en memoria la version vieja de los
 # modulos locales (-> AttributeError tras un deploy). Si falta algo nuevo, se recargan.
-if not all(hasattr(sm, a) for a in ("horizon_table", "horizon_verdict")):
+if not (all(hasattr(sm, a) for a in ("horizon_table", "horizon_verdict")) and hasattr(rs, "prob_lookup")):
     import importlib
-    for _m in (data, sec_data, fx, sm, sc, bt, rs):
+    for _m in (data, sec_data, fx, sm, sc, bt, rs, econ):
         importlib.reload(_m)
 
 st.set_page_config(page_title="Investment Score", page_icon="🎯", layout="wide")
@@ -40,6 +41,69 @@ try:   # la SEC pide identificarse; se puede poner un correo en config/settings.
 except Exception:
     pass
 AZUL, VERDE, ROJO, NARANJA, GRIS = "#2c6fbb", "#2e8b57", "#c0392b", "#e67e22", "#8a8f98"
+ESC_DIV, ESC_RES, MARCA = "RdYlGn", "rgba(44,111,187,.18)", "black"
+
+# ---- Diseño de prueba (blanco + azul marino, minimalista). NO es permanente: se activa con el interruptor
+# de la barra lateral o con ?diseno=nuevo en la URL. Si no gusta, se borra este bloque y queda todo como antes.
+_qp = st.query_params.get("diseno", "")
+NUEVO = st.sidebar.toggle("🎨 Diseño nuevo (prueba)", value=(_qp == "nuevo"),
+                          help="Blanco y azul marino, minimalista. Solo cambia la apariencia, no los cálculos.")
+if NUEVO != (_qp == "nuevo"):
+    if NUEVO:
+        st.query_params["diseno"] = "nuevo"
+    else:
+        st.query_params.pop("diseno", None)
+try:   # color de acento de Streamlit (interruptores, barras de progreso, radios): solo en el diseño de prueba
+    st._config.set_option("theme.primaryColor", "#0a2342" if NUEVO else None)
+except Exception:
+    pass
+if NUEVO:
+    import plotly.io as pio
+    NAVY = "#0a2342"
+    AZUL, VERDE, ROJO, NARANJA, GRIS = NAVY, NAVY, "#c0504d", "#7f9cc4", "#9aa5b4"
+    ESC_DIV, ESC_RES, MARCA = "RdBu", "rgba(10,35,66,.08)", "#c0504d"
+    pio.templates["navy"] = go.layout.Template(layout=dict(
+        font=dict(family="Inter, sans-serif", color=NAVY, size=13),
+        colorway=[NAVY, "#3d6aa3", "#9aa5b4", "#7f9cc4", "#c0504d", "#cbd5e1"],
+        paper_bgcolor="white", plot_bgcolor="white",
+        title=dict(font=dict(size=15, color=NAVY), x=0, xanchor="left"),
+        xaxis=dict(gridcolor="#eef1f5", linecolor="#dfe4ea", zerolinecolor="#dfe4ea"),
+        yaxis=dict(gridcolor="#eef1f5", linecolor="#dfe4ea", zerolinecolor="#dfe4ea")))
+    pio.templates.default = "navy"
+    st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
+:root { --navy:#0a2342; --navy2:#3d6aa3; --linea:#e6eaf0; --suave:#6b7a90; }
+html, body, [class*="css"], .stApp, .stMarkdown, button, input, textarea { font-family:'Inter',sans-serif !important; }
+.stApp, [data-testid="stHeader"] { background:#ffffff !important; color:var(--navy); }
+[data-testid="stSidebar"] { background:#f7f9fc !important; border-right:1px solid var(--linea); }
+h1, h2, h3, h4 { color:var(--navy) !important; font-weight:600 !important; letter-spacing:-.01em; }
+p, li, label, .stMarkdown, [data-testid="stCaptionContainer"] { color:#1d2b45; }
+[data-testid="stCaptionContainer"] { color:var(--suave) !important; }
+/* pestañas: solo texto y subrayado */
+[data-baseweb="tab-list"] { gap:1.6rem; border-bottom:1px solid var(--linea); }
+[data-baseweb="tab"] { background:transparent !important; color:var(--suave) !important; font-weight:500; padding:0 0 .6rem 0; }
+[data-baseweb="tab"][aria-selected="true"] { color:var(--navy) !important; }
+[data-baseweb="tab-highlight"] { background:var(--navy) !important; height:2px; }
+[data-baseweb="tab-border"] { display:none; }
+/* botones */
+.stButton > button, .stDownloadButton > button { border-radius:6px; border:1px solid var(--navy); color:var(--navy);
+  background:#fff; font-weight:500; box-shadow:none; }
+.stButton > button[kind="primary"], .stButton > button[data-testid="stBaseButton-primary"] { background:var(--navy); color:#fff; }
+.stButton > button[kind="primary"] p, .stButton > button[data-testid="stBaseButton-primary"] p { color:#fff !important; }
+.stButton > button:hover, .stButton > button:hover p { background:var(--navy2); border-color:var(--navy2); color:#fff !important; }
+code { color:var(--navy) !important; background:#f1f4f9 !important; }
+/* métricas: etiqueta pequeña gris, número azul marino */
+[data-testid="stMetricLabel"] p { font-size:.72rem !important; text-transform:uppercase; letter-spacing:.06em; color:var(--suave) !important; }
+[data-testid="stMetricValue"] { color:var(--navy) !important; font-weight:600; font-size:1.55rem !important; }
+/* tarjetas y cajas */
+[data-testid="stVerticalBlockBorderWrapper"] { border-color:var(--linea) !important; border-radius:10px !important; }
+[data-testid="stAlert"] { border-radius:8px; border:1px solid var(--linea); background:#f7f9fc !important; color:var(--navy); }
+[data-testid="stExpander"] details { border:1px solid var(--linea) !important; border-radius:8px; }
+input, textarea, [data-baseweb="select"] > div { border-radius:6px !important; border-color:var(--linea) !important; }
+hr { border-color:var(--linea) !important; }
+[data-testid="stProgress"] div[role="progressbar"] > div > div, .stSlider [role="slider"] { background:var(--navy) !important; }
+</style>""", unsafe_allow_html=True)
 FACS = list(sm.FACTORES)
 UNIVERSO_ORIGINAL = [
     "AAPL", "MSFT", "NVDA", "AVGO", "ORCL", "CRM", "ADBE", "CSCO", "AMD", "QCOM",
@@ -318,6 +382,41 @@ def backtest_stock(s, m, rf=0.04):
 # ================================================================ UI
 st.title("🎯 Investment Score")
 u = get_sp500()
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def garch_for(ticker: str):
+    c, _, _ = get_prices((ticker, "SPY"), "5y")
+    if ticker not in c or c[ticker].dropna().shape[0] < 300:
+        return None
+    fit, tab = econ.scenarios(c[ticker])
+    fit = {k: v for k, v in fit.items() if k != "z"}
+    return fit, tab, float(c[ticker].dropna().iloc[-1]), c[ticker].dropna()
+
+
+@st.cache_data(ttl=7 * 24 * 3600, show_spinner=False)
+def load_ff():
+    try:
+        return econ.load_ff()
+    except Exception:
+        return None
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def load_calib():
+    import json as _j, pathlib as _p
+    f = _p.Path(__file__).parent / "data" / "calibracion.json"
+    return _j.loads(f.read_text()) if f.exists() else None
+
+
+def prob_txt(nombre, h, score, etiqueta):
+    p = rs.prob_lookup(st.session_state.get("CAL") or load_calib(), nombre, h, score)
+    if not p or p["n"] < 100:
+        return None
+    dif = p["prob"] - p["base"]
+    estable = abs(p["prob_1a_mitad"] - p["prob_2a_mitad"]) < 0.08
+    return (f"🎲 **{p['prob']:.0%}** de las veces le ganó al S&P en {etiqueta} (promedio de todas: {p['base']:.0%}, "
+            f"{'+' if dif >= 0 else ''}{dif * 100:.0f} pts) · {'estable' if estable else 'inestable'} en el tiempo")
+
+
 tab_a, tab_r, tab_s, tab_b, tab_m = st.tabs(
     ["🎯 Analizar acción", "🏆 Ranking de pares", "📅 Screener semanal", "⏳ Backtests", "ℹ️ Metodología"])
 
@@ -405,6 +504,10 @@ with seccion(tab_a):
                 for lab, p in list(d.items())[::-1][:2]:
                     if p < 45:
                         st.caption(f"⚠️ {lab} ({p:.0f})")
+                if h == "Corto" and pd.notna(v):
+                    t_ = prob_txt("Corto", 63, v, "3 meses")
+                    if t_:
+                        st.caption(t_)
                 if h == "Corto" and reporta is not None and pd.notna(reporta):
                     dias = (pd.Timestamp(reporta).normalize() - pd.Timestamp.today().normalize()).days
                     if 0 <= dias <= 30:
@@ -414,8 +517,9 @@ with seccion(tab_a):
                                  column_config=progress_cols(["Percentil"]))
         st.caption("Cada score compara a la acción contra sus pares con los factores que suelen importar en ese plazo "
                    "(corto: tendencia; mediano: momentum, crecimiento y analistas; largo: calidad, efectivo, deuda y "
-                   "valuación). Son probabilidades relativas, NO predicciones de precio. Aún no están validados: "
-                   "el paper trading y los snapshots semanales irán midiendo si funcionan.")
+                   "valuación). Son posiciones relativas, NO predicciones de precio. El de corto plazo trae su probabilidad "
+                   "histórica (10 años, S&P 500 point-in-time, comparando contra su sector); mediano y largo usan "
+                   "fundamentales de hoy y aún no se pueden calibrar: el paper trading y los snapshots irán midiéndolos.")
 
         g1, g2 = st.columns([1.2, 1])
         vals = [fs[f]["score"] for f in FACS]
@@ -425,7 +529,7 @@ with seccion(tab_a):
                              marker_color=[VERDE if (v or 0) >= 66 else NARANJA if (v or 0) >= 33 else ROJO for v in vals],
                              text=[f"{v:.0f}" if pd.notna(v) else "n/d" for v in vals], textposition="outside"))
         fig.add_trace(go.Scatter(y=FACS, x=med, mode="markers", name="Mediana de pares",
-                                 marker=dict(symbol="line-ns-open", size=22, color="black", line_width=2)))
+                                 marker=dict(symbol="line-ns-open", size=22, color=MARCA, line_width=2)))
         fig.update_layout(title="Desglose por factores (percentil vs pares)", xaxis_range=[0, 105],
                           height=360, margin=dict(t=50, b=10), yaxis=dict(autorange="reversed"),
                           legend=dict(orientation="h"))
@@ -451,7 +555,7 @@ with seccion(tab_a):
             top = pd.concat([top, ranking.loc[[ticker]]])
         cols = ["Empresa", "Score", "Momentum", *FACS, "Confianza"]
         st.dataframe(top[cols].style.apply(
-            lambda r: ["background-color: rgba(44,111,187,.18)" if r.name == ticker else "" for _ in r], axis=1),
+            lambda r: [f"background-color: {ESC_RES}" if r.name == ticker else "" for _ in r], axis=1),
             width="stretch", column_config=progress_cols(["Score", "Momentum", *FACS, "Confianza"]))
 
         st.divider()
@@ -470,10 +574,89 @@ with seccion(tab_a):
             elif (not fb) and mb: st.warning("🟠 **Buen momento, fundamentales flojos.** Cuidado con perseguir el rally.")
             elif not fb and mm: st.error("🔴 **Ni fundamentales ni momento.**")
             else: st.info("⚪ Señales mixtas.")
+            for h_, et_ in ((126, "6 meses"), (252, "12 meses")):
+                t_ = prob_txt("Momentum", h_, msc, et_)
+                if t_:
+                    st.caption(t_)
             st.caption("El momentum no entra al Investment Score: es una capa de timing aparte. "
                        "Revisa en ⏳ Backtests si esta señal ha funcionado de verdad.")
         else:
             st.info("No hay suficiente historia de precios.")
+
+        st.subheader("🌊 Rango de escenarios (volatilidad GJR-GARCH)")
+        try:
+            G = garch_for(ticker)
+        except Exception:
+            G = None
+        if G:
+            fit, tab, p_now, serie = G
+            rel = fit["vol_actual"] / fit["vol_largo"] if fit["vol_largo"] > 0 else 1
+            reg = "🔴 alta" if rel > 1.2 else "🟢 baja" if rel < 0.8 else "⚪ normal"
+            v = st.columns(4)
+            v[0].metric("Volatilidad hoy (anual)", f"{fit['vol_actual']:.0%}")
+            v[1].metric("Volatilidad normal", f"{fit['vol_largo']:.0%}")
+            v[2].metric("Régimen", reg, help="Volatilidad de hoy vs su nivel normal de largo plazo.")
+            vm = fit["vida_media"]
+            v[3].metric("Un susto se disipa en", "n/d" if not np.isfinite(vm) else "pocos días" if vm < 3 else f"~{vm:.0f} días",
+                        help="Vida media: días para que un salto de volatilidad se reduzca a la mitad.")
+            if fit["gamma"] > 0.02 and fit["gamma"] > fit["alpha"]:
+                st.caption("⚠️ Las caídas le suben la volatilidad más que las subidas (efecto apalancamiento): "
+                           "en una baja, espera movimientos más bruscos.")
+            et = {21: "1 mes", 63: "3 meses", 252: "12 meses"}
+            filas = [{"Plazo": et[h], "Rango probable (50%)": f"{pct(r['P25'], 0)} a {pct(r['P75'], 0)}",
+                      "Precio probable": f"${p_now * (1 + r['P25']):,.0f} – ${p_now * (1 + r['P75']):,.0f}",
+                      "Rango amplio (90%)": f"{pct(r['P5'], 0)} a {pct(r['P95'], 0)}",
+                      "Prob. caer >10%": f"{r['Prob. caída >10%']:.0%}", "Prob. subir >10%": f"{r['Prob. subida >10%']:.0%}"}
+                     for h, r in tab.iterrows()]
+            e1, e2 = st.columns([1.3, 1])
+            e1.dataframe(pd.DataFrame(filas), hide_index=True, width="stretch")
+            fig = go.Figure()
+            for h, r in tab.iterrows():
+                fig.add_trace(go.Bar(y=[et[h]], x=[r["P95"] - r["P5"]], base=[r["P5"]], orientation="h",
+                                     marker_color=GRIS, opacity=.35, showlegend=False, hoverinfo="skip"))
+                fig.add_trace(go.Bar(y=[et[h]], x=[r["P75"] - r["P25"]], base=[r["P25"]], orientation="h",
+                                     marker_color=AZUL, showlegend=False, hoverinfo="skip"))
+            fig.add_vline(x=0, line_color=ROJO, line_width=1)
+            fig.update_layout(barmode="overlay", height=230, margin=dict(t=30, b=10), xaxis_tickformat=".0%",
+                              title="Rango probable (oscuro) y amplio (claro)", yaxis=dict(autorange="reversed"))
+            e2.plotly_chart(fig, width="stretch")
+            st.caption("Cómo leerlo: dice **qué tan ancho** puede ser el movimiento, no hacia dónde. Usa 5 años de precios, "
+                       "volatilidad GJR-GARCH y 4,000 simulaciones con los shocks reales de la acción (colas gordas incluidas). "
+                       "Supone un rendimiento neutral de ~7% anual (el promedio histórico de la bolsa). A 1–3 meses es "
+                       "confiable; a 12 meses se parece a la volatilidad promedio.")
+        else:
+            st.info("No hay suficiente historia de precios (mínimo ~1 año).")
+
+        st.subheader("🧬 ADN de factores (Fama-French 5 + momentum)")
+        ff = load_ff()
+        if ff is not None and G:
+            serie = G[3]
+            r_ = serie[serie.index >= serie.index[-1] - pd.DateOffset(years=3)].pct_change().dropna()
+            o = econ.ff_regression(r_, ff)
+            if o:
+                f1, f2 = st.columns([1, 1.2])
+                with f1:
+                    for frase in econ.ff_lectura(o["cargas"]):
+                        st.markdown("- " + frase)
+                    st.metric("Alpha propio (anual)", pct(o["Alpha anual"]), f"t = {o['Alpha t-stat']:.2f}",
+                              delta_color="off", help="Rendimiento que NO explican los 6 factores. |t| < 2 = no se distingue de cero.")
+                    st.caption(f"Los factores explican el {o['R2']:.0%} de sus movimientos diarios · "
+                               f"{o['desde']:%b %Y} – {o['hasta']:%b %Y}")
+                c_ = o["cargas"].iloc[1:].copy()
+                c_.index = [econ.FF_NOMBRES[k][0] for k in c_.index]
+                fig = go.Figure(go.Bar(x=c_["Carga"], y=c_.index, orientation="h",
+                                       marker_color=[AZUL if abs(t) >= 2 else GRIS for t in c_["t-stat"]],
+                                       text=[f"{b:+.2f}" for b in c_["Carga"]], textposition="outside"))
+                fig.add_vline(x=0, line_color=GRIS, line_width=1)
+                fig.update_layout(title="Exposición a cada factor (oscuro = significativo)", height=280,
+                                  margin=dict(t=40, b=10), yaxis=dict(autorange="reversed"))
+                f2.plotly_chart(fig, width="stretch")
+                st.caption("Regresión de sus rendimientos diarios de 3 años contra los factores de Kenneth French "
+                           "(errores Newey-West). Dice a qué tipo de acción se parece, sin importar cómo la clasifiquen.")
+            else:
+                st.info("Pocos días en común con los datos de Fama-French.")
+        else:
+            st.info("Datos de Fama-French no disponibles por ahora.")
 
         st.subheader("📊 Lo que esperan los analistas")
         info = get_quote(ticker)
@@ -720,6 +903,38 @@ def run_b(years: int, top_n: int, cost: float):
     return rs.study_b(px_, v, bench, mask_fn, u.set_index("Ticker")["Sector"], top_n, cost), cob
 
 
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def run_calib(years: int):
+    close, vol, rep, cob = bt_data(years)
+    bench = close["SPY"]; px_ = close.drop(columns="SPY")
+    return rs.calibrate(px_, bench, lambda d: data.membership_mask(d, px_.columns), u.set_index("Ticker")["Sector"])
+
+
+def show_ff(res, ppy):
+    ff = load_ff()
+    o = econ.ff_backtest(res, ff, ppy) if ff is not None else {}
+    if not o:
+        st.caption("Fama-French: datos no disponibles por ahora.")
+        return
+    c = st.columns(3)
+    c[0].metric("Alpha Fama-French 5 + momentum", pct(o["Alpha anual"]), f"t = {o['Alpha t-stat']:.2f}", delta_color="off",
+                help="Rendimiento que queda después de quitar mercado, tamaño, valor, rentabilidad, inversión y momentum.")
+    c[1].metric("Explicado por factores conocidos", f"{o['R2']:.0%}")
+    sig = [econ.FF_NOMBRES[k][0] for k, r in o["cargas"].iterrows() if k != "Mkt-RF" and abs(r["t-stat"]) >= 2]
+    c[2].metric("Inclinaciones significativas", ", ".join(sig) if sig else "ninguna")
+    t = o["Alpha t-stat"]
+    if t >= 2:
+        st.success("🟢 Queda alpha propio aun descontando los 6 factores académicos.")
+    elif o["Alpha anual"] > 0:
+        st.warning("🟡 Alpha positivo pero no significativo: buena parte del resultado se explica por factores "
+                   "que se consiguen con ETFs baratos.")
+    else:
+        st.error("🔴 Sin alpha propio: el rendimiento se explica por exposición a factores conocidos.")
+    with st.expander("Cargas por factor"):
+        cg = o["cargas"].copy(); cg.index = [econ.FF_NOMBRES[k][0] for k in cg.index]
+        st.dataframe(cg.style.format({"Carga": "{:+.2f}", "t-stat": "{:+.2f}"}), width="stretch")
+
+
 def show_check(check, ver):
     lab, col = ver
     {"green": st.success, "orange": st.warning, "red": st.error}[col](
@@ -746,13 +961,13 @@ def curva(r, titulo):
 def quintiles(r, ppy):
     q = r[[f"Q{i}" for i in range(1, 6)]].mean() * ppy
     fig = px.bar(x=["Q1 peor", "Q2", "Q3", "Q4", "Q5 mejor"], y=q.values, title="Rendimiento anual por quintil del score",
-                 color=q.values, color_continuous_scale="RdYlGn", labels={"x": "", "y": ""})
+                 color=q.values, color_continuous_scale=ESC_DIV, labels={"x": "", "y": ""})
     fig.update_yaxes(tickformat=".0%"); fig.update_layout(height=360, margin=dict(t=50, b=10), coloraxis_showscale=False)
     return fig
 
 
 def heat(g, titulo):
-    fig = px.imshow(g, text_auto=".1%", color_continuous_scale="RdYlGn", color_continuous_midpoint=0,
+    fig = px.imshow(g, text_auto=".1%", color_continuous_scale=ESC_DIV, color_continuous_midpoint=0,
                     title=titulo, aspect="auto")
     fig.update_layout(height=300, margin=dict(t=50, b=10), coloraxis_showscale=False)
     return fig
@@ -839,11 +1054,41 @@ with seccion(tab_b):
 
             st.subheader("5. ¿Alpha propio o factores conocidos?")
             show_alpha(A["alpha"], A["alpha_mkt"])
+            show_ff(A["main"], ppy)
             n1, n2 = st.columns(2)
             n1.metric("Concentración sectorial del Top N", f"{A['conc_sector']:.0%}",
                       help="% promedio del portafolio en su sector más repetido. Alto = apuesta sectorial.")
             n2.metric("Versión sector-neutral: exceso", pct(A["neutral"].get("Exceso vs universo")),
                       help="Mismo score pero comparando cada acción solo contra su sector.")
+
+            st.subheader("6. Del score a probabilidad (calibración)")
+            st.caption("Pregunta: **si una acción tiene score X, ¿qué tan seguido le ganó al S&P?** Score sector-neutral "
+                       "cada mes, entrada al día siguiente, exceso vs SPY con dividendos. Es lo que usa 🎯 Analizar.")
+            if st.button("🎲 Calcular calibración (1-3 min)", width="stretch"):
+                with st.spinner("Calculando..."):
+                    st.session_state["CAL"] = run_calib(years)
+            cal = st.session_state.get("CAL") or load_calib()
+            if cal:
+                for nombre, hs in cal["scores"].items():
+                    for h, c in hs.items():
+                        t = pd.DataFrame(c["bins"]).T
+                        fig = go.Figure(go.Bar(x=t.index, y=t["prob"], marker_color=AZUL,
+                                               text=[f"{p:.0%}" for p in t["prob"]], textposition="outside"))
+                        fig.add_hline(y=c["base"], line_dash="dash", line_color=GRIS,
+                                      annotation_text=f"promedio {c['base']:.0%}")
+                        fig.update_layout(title=f"{nombre} · {int(h) // 21} meses · IC {c['ic']:.3f}", height=260,
+                                          yaxis_tickformat=".0%", yaxis_range=[0, max(.8, t['prob'].max() + .1)],
+                                          margin=dict(t=40, b=10), xaxis_title="Score")
+                        g1, g2 = st.columns([1.3, 1])
+                        g1.plotly_chart(fig, width="stretch")
+                        g2.dataframe(t[["prob", "prob_1a_mitad", "prob_2a_mitad", "exc_mediano", "n"]]
+                                     .rename(columns={"prob": "Le gana al S&P", "prob_1a_mitad": "1ª mitad",
+                                                      "prob_2a_mitad": "2ª mitad", "exc_mediano": "Exceso mediano"})
+                                     .style.format({"Le gana al S&P": "{:.0%}", "1ª mitad": "{:.0%}", "2ª mitad": "{:.0%}",
+                                                    "Exceso mediano": "{:+.1%}", "n": "{:,.0f}"}), width="stretch")
+                st.caption(f"Periodo {cal['desde']} – {cal['hasta']}. Si la barra de 80-100 no supera al promedio, o la 1ª y "
+                           "2ª mitad se contradicen, la probabilidad no es confiable. Las observaciones se traslapan "
+                           "(ventanas de 3-12 meses medidas cada mes): el número real de datos independientes es menor que n.")
 
     with tb:
         st.caption("Pregunta: **¿el score contiene información sobre el rendimiento futuro?** Cada viernes rankea, "
@@ -887,6 +1132,7 @@ with seccion(tab_b):
                 h1.plotly_chart(heat(e["grid"], f"Robustez: {e['grid_pos']:.0%} de variantes positivas"), width="stretch")
             h2.metric("Concentración sectorial", f"{e['conc_sector']:.0%}")
             show_alpha(e["alpha"])
+            show_ff(r, ppy)
             st.dataframe(e["yearly"].style.format("{:+.1%}").format({"IC promedio": "{:.3f}"}), width="stretch")
 
     st.caption("Siguiente paso recomendado antes de invertir: **paper trading** (seguir los picks semanales sin dinero real "
@@ -906,6 +1152,15 @@ with seccion(tab_m):
 - **Mediano (6–12 meses):** momentum 12-1, rendimiento de 6 meses, crecimiento de ventas y utilidades, valuación y analistas.
 - **Largo (3–5 años):** rentabilidad, flujo de caja, calidad, valuación, crecimiento y poca deuda.
 Todos son percentiles 0–100 contra los pares. Son probabilidades relativas, no predicciones de precio.
+
+### Econometría por acción
+- **Rango de escenarios (GJR-GARCH):** la volatilidad viene en rachas y las caídas la suben más que las subidas.
+  Se ajusta un GJR-GARCH(1,1) con 5 años de precios y se simulan 4,000 trayectorias remuestreando los shocks
+  reales de la acción. Da **qué tan ancho** puede ser el movimiento, **no la dirección**.
+- **ADN de factores (Fama-French 5 + momentum):** regresión de los rendimientos diarios contra mercado, tamaño,
+  valor, rentabilidad, inversión y momentum (datos de Kenneth French, errores Newey-West).
+- **Probabilidad histórica:** el score de corto plazo y el de momentum se reconstruyen mes a mes en 10 años del
+  S&P 500 point-in-time, y se mide qué tan seguido las acciones con cada rango de score le ganaron al SPY.
 
 ### Qué cambió en la v2
 | Antes | Ahora | Por qué |

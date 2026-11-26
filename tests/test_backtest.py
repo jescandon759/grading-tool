@@ -73,3 +73,38 @@ def test_regime_cash():
     ro = pd.Series(False, index=d)
     r = bt.evaluate(s, close, bench, 10, 10, risk_on=ro)
     assert r["Efectivo"].all() and (r["Top N"] > 0).all() and (r["Top N"] < 0.01).all()
+
+
+def test_garch_y_ff():
+    import econ
+    rng = np.random.default_rng(1); n = 1500
+    e = np.zeros(n); s2 = np.ones(n)
+    for t in range(1, n):
+        s2[t] = .03 + (.04 + .10 * (e[t - 1] < 0)) * e[t - 1] ** 2 + .88 * s2[t - 1]
+        e[t] = np.sqrt(s2[t]) * rng.standard_normal()
+    px = pd.Series(100 * np.cumprod(1 + e / 100), index=pd.bdate_range("2019-01-01", periods=n))
+    fit, tab = econ.scenarios(px, years=10)
+    assert 0.8 < fit["persistencia"] < 1 and fit["gamma"] > fit["alpha"]
+    assert (tab["P5"] < tab["Mediana"]).all() and (tab["Mediana"] < tab["P95"]).all()
+    assert (tab["P95"] - tab["P5"]).is_monotonic_increasing          # mas plazo -> rango mas ancho
+    idx = px.index
+    ff = pd.DataFrame(rng.normal(0, .01, (n, 6)), idx, ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "Mom"]).assign(RF=0.0)
+    r = 1.2 * ff["Mkt-RF"] + .6 * ff["HML"] + rng.normal(0, .005, n)
+    o = econ.ff_regression(r, ff)
+    assert abs(o["cargas"].loc["Mkt-RF", "Carga"] - 1.2) < .05 and abs(o["cargas"].loc["HML", "Carga"] - .6) < .05
+    assert abs(o["Alpha t-stat"]) < 3
+
+
+def test_calibracion():
+    import research as rs
+    rng = np.random.default_rng(3); n, k = 1500, 90
+    idx = pd.bdate_range("2019-01-01", periods=n)
+    close = pd.DataFrame(100 * np.exp(np.cumsum(rng.normal(0, .015, (n, k)) + rng.normal(0, .0005, k), 0)), idx,
+                         [f"T{i}" for i in range(k)])
+    bench = pd.Series(100 * np.exp(np.cumsum(rng.normal(.0003, .01, n))), idx)
+    sect = pd.Series(["A", "B", "C"] * 30, index=close.columns)
+    c = rs.calibrate(close, bench, lambda d: pd.DataFrame(True, pd.DatetimeIndex(d), close.columns), sect)
+    m = c["scores"]["Momentum"]["252"]["bins"]
+    assert m["80-100"]["prob"] > m["0-20"]["prob"]                 # drift persistente -> momentum funciona
+    assert rs.prob_lookup(c, "Corto", 63, 90)["bin"] == "80-100"
+    assert rs.prob_lookup(None, "Corto", 63, 90) is None
