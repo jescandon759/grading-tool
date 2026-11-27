@@ -60,6 +60,15 @@ if st.session_state[ui_prueba.FLAG] != _qe:
     else:
         st.query_params.pop("emojis", None)
 
+_qs = st.query_params.get("secciones", "") == "si"
+st.session_state["_por_secciones"] = st.sidebar.toggle("Análisis por secciones (prueba)", value=_qs,
+    help="En Analizar acción, un botón para cada parte del análisis en vez de todo seguido.")
+if st.session_state["_por_secciones"] != _qs:
+    if st.session_state["_por_secciones"]:
+        st.query_params["secciones"] = "si"
+    else:
+        st.query_params.pop("secciones", None)
+
 _qp = st.query_params.get("diseno", "")
 NUEVO = st.sidebar.toggle("🎨 Diseño nuevo (prueba)", value=(_qp == "nuevo"),
                           help="Blanco y azul marino, minimalista. Solo cambia la apariencia, no los cálculos.")
@@ -496,261 +505,285 @@ with seccion(tab_a):
         if conf < 60:
             st.warning("Confianza baja: faltan datos. Interpreta el score con cautela.")
 
-        # ---- Horizontes: corto / mediano / largo
-        hz, hz_det = sm.horizon_table(uni, ranking)
-        st.subheader("🔭 Qué tan buena se ve por plazo")
-        st.info("🧭 " + sm.horizon_verdict(*[hz.loc[ticker, h] for h in ("Corto", "Mediano", "Largo")]))
-        cards = st.columns(3)
-        reporta = None
-        try:
-            reporta = get_earnings((ticker,)).get(ticker)
-        except Exception:
-            pass
-        for col, h in zip(cards, ("Corto", "Mediano", "Largo")):
-            v = hz.loc[ticker, h]
-            sem = "⚪" if pd.isna(v) else "🟢" if v >= 65 else "🟡" if v >= 40 else "🔴"
-            with col.container(border=True):
-                st.markdown(f"**{h} plazo** · {sm.HORIZONTES[h]['plazo']}")
-                st.metric("Score", f"{sem} {v:.0f} / 100" if pd.notna(v) else "⚪ n/d")
-                d = hz_det[h].loc[ticker].dropna().sort_values(ascending=False) if ticker in hz_det[h].index else pd.Series(dtype=float)
-                for lab, p in list(d.items())[:2]:
-                    if p >= 55:
-                        st.caption(f"✅ {lab} ({p:.0f})")
-                for lab, p in list(d.items())[::-1][:2]:
-                    if p < 45:
-                        st.caption(f"⚠️ {lab} ({p:.0f})")
-                if h == "Corto" and pd.notna(v):
-                    t_ = prob_txt("Corto", 63, v, "3 meses")
+        # ---- Prueba no permanente: ver el análisis por secciones con un botón para cada una
+        SECC = ["Por plazo", "Factores", "Pares", "Momentum", "Escenarios", "ADN de factores", "Analistas",
+                "Noticias", "Estados financieros", "Historia"]
+        elegida = None
+        if st.session_state.get("_por_secciones"):
+            elegida = st.pills("Ver sección", SECC, selection_mode="single", default="Por plazo", key="secc_an",
+                               label_visibility="collapsed") or "Por plazo"
+        mostrar = lambda n: elegida is None or elegida == n
+
+        if mostrar("Por plazo"):
+            # ---- Horizontes: corto / mediano / largo
+            hz, hz_det = sm.horizon_table(uni, ranking)
+            st.subheader("🔭 Qué tan buena se ve por plazo")
+            st.info("🧭 " + sm.horizon_verdict(*[hz.loc[ticker, h] for h in ("Corto", "Mediano", "Largo")]))
+            cards = st.columns(3)
+            reporta = None
+            try:
+                reporta = get_earnings((ticker,)).get(ticker)
+            except Exception:
+                pass
+            for col, h in zip(cards, ("Corto", "Mediano", "Largo")):
+                v = hz.loc[ticker, h]
+                sem = "⚪" if pd.isna(v) else "🟢" if v >= 65 else "🟡" if v >= 40 else "🔴"
+                with col.container(border=True):
+                    st.markdown(f"**{h} plazo** · {sm.HORIZONTES[h]['plazo']}")
+                    st.metric("Score", f"{sem} {v:.0f} / 100" if pd.notna(v) else "⚪ n/d")
+                    d = hz_det[h].loc[ticker].dropna().sort_values(ascending=False) if ticker in hz_det[h].index else pd.Series(dtype=float)
+                    for lab, p in list(d.items())[:2]:
+                        if p >= 55:
+                            st.caption(f"✅ {lab} ({p:.0f})")
+                    for lab, p in list(d.items())[::-1][:2]:
+                        if p < 45:
+                            st.caption(f"⚠️ {lab} ({p:.0f})")
+                    if h == "Corto" and pd.notna(v):
+                        t_ = prob_txt("Corto", 63, v, "3 meses")
+                        if t_:
+                            st.caption(t_)
+                    if h == "Corto" and reporta is not None and pd.notna(reporta):
+                        dias = (pd.Timestamp(reporta).normalize() - pd.Timestamp.today().normalize()).days
+                        if 0 <= dias <= 30:
+                            st.caption(f"📣 Reporta resultados en {dias} días: espera movimientos fuertes")
+                    with st.expander("Detalle"):
+                        st.dataframe(d.rename("Percentil").to_frame(), width="stretch",
+                                     column_config=progress_cols(["Percentil"]))
+            st.caption("Cada score compara a la acción contra sus pares con los factores que suelen importar en ese plazo "
+                       "(corto: tendencia; mediano: momentum, crecimiento y analistas; largo: calidad, efectivo, deuda y "
+                       "valuación). Son posiciones relativas, NO predicciones de precio. El de corto plazo trae su probabilidad "
+                       "histórica (10 años, S&P 500 point-in-time, comparando contra su sector); mediano y largo usan "
+                       "fundamentales de hoy y aún no se pueden calibrar: el paper trading y los snapshots irán midiéndolos.")
+
+        if mostrar("Factores"):
+            g1, g2 = st.columns([1.2, 1])
+            vals = [fs[f]["score"] for f in FACS]
+            med = [ranking[f].median() for f in FACS]
+            fig = go.Figure()
+            fig.add_trace(go.Bar(y=FACS, x=[v if pd.notna(v) else 0 for v in vals], orientation="h", name=ticker,
+                                 marker_color=[VERDE if (v or 0) >= 66 else NARANJA if (v or 0) >= 33 else ROJO for v in vals],
+                                 text=[f"{v:.0f}" if pd.notna(v) else "n/d" for v in vals], textposition="outside"))
+            fig.add_trace(go.Scatter(y=FACS, x=med, mode="markers", name="Mediana de pares",
+                                     marker=dict(symbol="line-ns-open", size=22, color=MARCA, line_width=2)))
+            fig.update_layout(title="Desglose por factores (percentil vs pares)", xaxis_range=[0, 105],
+                              height=360, margin=dict(t=50, b=10), yaxis=dict(autorange="reversed"),
+                              legend=dict(orientation="h"))
+            g1.plotly_chart(fig, width="stretch")
+            with g2:
+                st.markdown("**✅ Factores más fuertes**")
+                for f in pos or ["(ninguno destaca)"]: st.write(f"- {f}")
+                if fuertes: st.caption("Destaca en: " + ", ".join(fuertes))
+                st.markdown("**⚠️ Principales riesgos**")
+                for f in rie or ["(ninguno crítico)"]: st.write(f"- {f}")
+                if debiles: st.caption("Más débil en: " + ", ".join(debiles))
+
+            with st.expander("Ver cada métrica (valor y percentil)"):
+                filas = [{"Factor": f, "Métrica": sm.ETIQUETAS.get(k, k), "Valor": v, "Percentil": p}
+                         for f in FACS for k, v, p in fs[f]["det"]]
+                st.dataframe(pd.DataFrame(filas), width="stretch", hide_index=True,
+                             column_config={**progress_cols(["Percentil"]),
+                                            "Valor": st.column_config.NumberColumn(format="%.3f")})
+
+        if mostrar("Pares"):
+            st.subheader("🏆 Cómo se ve frente a sus pares")
+            top = ranking.head(10)
+            if ticker not in top.index:
+                top = pd.concat([top, ranking.loc[[ticker]]])
+            cols = ["Empresa", "Score", "Momentum", *FACS, "Confianza"]
+            st.dataframe(top[cols].style.apply(
+                lambda r: [f"background-color: {ESC_RES}" if r.name == ticker else "" for _ in r], axis=1),
+                width="stretch", column_config=progress_cols(["Score", "Momentum", *FACS, "Confianza"]))
+
+        if mostrar("Momentum"):
+            st.divider()
+            st.subheader("📈 Momentum (¿buen momento?)")
+            msc = ranking.loc[ticker, "Momentum"]
+            if pd.notna(msc) and pd.notna(met.get("ret_12m")):
+                mc1, mc2 = st.columns([1, 2])
+                mc1.metric("Momentum Score", f"{msc:.0f} / 100",
+                           "fuerte" if msc >= 60 else "débil" if msc < 40 else "neutral", delta_color="off")
+                mc2.write(f"1m {pct(met.get('ret_1m'))} · 3m {pct(met.get('ret_3m'))} · 6m {pct(met.get('ret_6m'))} · "
+                          f"12m {pct(met.get('ret_12m'))}  \nvs SMA50 {pct(met.get('dist_sma50'))} · "
+                          f"vs SMA200 {pct(met.get('dist_sma200'))} · volatilidad 3m {pct(met.get('mom_vol'))}")
+                fb, mb, mm = pd.notna(score) and score >= 52, msc >= 55, msc < 45
+                if fb and mb: st.success("🟢 **Buena empresa Y buen momento.**")
+                elif fb and mm: st.warning("🟡 **Buena empresa, mal momento.** Viene cayendo: oportunidad o alerta temprana.")
+                elif (not fb) and mb: st.warning("🟠 **Buen momento, fundamentales flojos.** Cuidado con perseguir el rally.")
+                elif not fb and mm: st.error("🔴 **Ni fundamentales ni momento.**")
+                else: st.info("⚪ Señales mixtas.")
+                for h_, et_ in ((126, "6 meses"), (252, "12 meses")):
+                    t_ = prob_txt("Momentum", h_, msc, et_)
                     if t_:
                         st.caption(t_)
-                if h == "Corto" and reporta is not None and pd.notna(reporta):
-                    dias = (pd.Timestamp(reporta).normalize() - pd.Timestamp.today().normalize()).days
-                    if 0 <= dias <= 30:
-                        st.caption(f"📣 Reporta resultados en {dias} días: espera movimientos fuertes")
-                with st.expander("Detalle"):
-                    st.dataframe(d.rename("Percentil").to_frame(), width="stretch",
-                                 column_config=progress_cols(["Percentil"]))
-        st.caption("Cada score compara a la acción contra sus pares con los factores que suelen importar en ese plazo "
-                   "(corto: tendencia; mediano: momentum, crecimiento y analistas; largo: calidad, efectivo, deuda y "
-                   "valuación). Son posiciones relativas, NO predicciones de precio. El de corto plazo trae su probabilidad "
-                   "histórica (10 años, S&P 500 point-in-time, comparando contra su sector); mediano y largo usan "
-                   "fundamentales de hoy y aún no se pueden calibrar: el paper trading y los snapshots irán midiéndolos.")
-
-        g1, g2 = st.columns([1.2, 1])
-        vals = [fs[f]["score"] for f in FACS]
-        med = [ranking[f].median() for f in FACS]
-        fig = go.Figure()
-        fig.add_trace(go.Bar(y=FACS, x=[v if pd.notna(v) else 0 for v in vals], orientation="h", name=ticker,
-                             marker_color=[VERDE if (v or 0) >= 66 else NARANJA if (v or 0) >= 33 else ROJO for v in vals],
-                             text=[f"{v:.0f}" if pd.notna(v) else "n/d" for v in vals], textposition="outside"))
-        fig.add_trace(go.Scatter(y=FACS, x=med, mode="markers", name="Mediana de pares",
-                                 marker=dict(symbol="line-ns-open", size=22, color=MARCA, line_width=2)))
-        fig.update_layout(title="Desglose por factores (percentil vs pares)", xaxis_range=[0, 105],
-                          height=360, margin=dict(t=50, b=10), yaxis=dict(autorange="reversed"),
-                          legend=dict(orientation="h"))
-        g1.plotly_chart(fig, width="stretch")
-        with g2:
-            st.markdown("**✅ Factores más fuertes**")
-            for f in pos or ["(ninguno destaca)"]: st.write(f"- {f}")
-            if fuertes: st.caption("Destaca en: " + ", ".join(fuertes))
-            st.markdown("**⚠️ Principales riesgos**")
-            for f in rie or ["(ninguno crítico)"]: st.write(f"- {f}")
-            if debiles: st.caption("Más débil en: " + ", ".join(debiles))
-
-        with st.expander("Ver cada métrica (valor y percentil)"):
-            filas = [{"Factor": f, "Métrica": sm.ETIQUETAS.get(k, k), "Valor": v, "Percentil": p}
-                     for f in FACS for k, v, p in fs[f]["det"]]
-            st.dataframe(pd.DataFrame(filas), width="stretch", hide_index=True,
-                         column_config={**progress_cols(["Percentil"]),
-                                        "Valor": st.column_config.NumberColumn(format="%.3f")})
-
-        st.subheader("🏆 Cómo se ve frente a sus pares")
-        top = ranking.head(10)
-        if ticker not in top.index:
-            top = pd.concat([top, ranking.loc[[ticker]]])
-        cols = ["Empresa", "Score", "Momentum", *FACS, "Confianza"]
-        st.dataframe(top[cols].style.apply(
-            lambda r: [f"background-color: {ESC_RES}" if r.name == ticker else "" for _ in r], axis=1),
-            width="stretch", column_config=progress_cols(["Score", "Momentum", *FACS, "Confianza"]))
-
-        st.divider()
-        st.subheader("📈 Momentum (¿buen momento?)")
-        msc = ranking.loc[ticker, "Momentum"]
-        if pd.notna(msc) and pd.notna(met.get("ret_12m")):
-            mc1, mc2 = st.columns([1, 2])
-            mc1.metric("Momentum Score", f"{msc:.0f} / 100",
-                       "fuerte" if msc >= 60 else "débil" if msc < 40 else "neutral", delta_color="off")
-            mc2.write(f"1m {pct(met.get('ret_1m'))} · 3m {pct(met.get('ret_3m'))} · 6m {pct(met.get('ret_6m'))} · "
-                      f"12m {pct(met.get('ret_12m'))}  \nvs SMA50 {pct(met.get('dist_sma50'))} · "
-                      f"vs SMA200 {pct(met.get('dist_sma200'))} · volatilidad 3m {pct(met.get('mom_vol'))}")
-            fb, mb, mm = pd.notna(score) and score >= 52, msc >= 55, msc < 45
-            if fb and mb: st.success("🟢 **Buena empresa Y buen momento.**")
-            elif fb and mm: st.warning("🟡 **Buena empresa, mal momento.** Viene cayendo: oportunidad o alerta temprana.")
-            elif (not fb) and mb: st.warning("🟠 **Buen momento, fundamentales flojos.** Cuidado con perseguir el rally.")
-            elif not fb and mm: st.error("🔴 **Ni fundamentales ni momento.**")
-            else: st.info("⚪ Señales mixtas.")
-            for h_, et_ in ((126, "6 meses"), (252, "12 meses")):
-                t_ = prob_txt("Momentum", h_, msc, et_)
-                if t_:
-                    st.caption(t_)
-            st.caption("El momentum no entra al Investment Score: es una capa de timing aparte. "
-                       "Revisa en ⏳ Backtests si esta señal ha funcionado de verdad.")
-        else:
-            st.info("No hay suficiente historia de precios.")
-
-        st.subheader("🌊 Rango de escenarios (volatilidad GJR-GARCH)")
-        try:
-            G = garch_for(ticker)
-        except Exception:
-            G = None
-        if G:
-            fit, tab, p_now, serie = G
-            rel = fit["vol_actual"] / fit["vol_largo"] if fit["vol_largo"] > 0 else 1
-            reg = "🔴 alta" if rel > 1.2 else "🟢 baja" if rel < 0.8 else "⚪ normal"
-            v = st.columns(4)
-            v[0].metric("Volatilidad hoy (anual)", f"{fit['vol_actual']:.0%}")
-            v[1].metric("Volatilidad normal", f"{fit['vol_largo']:.0%}")
-            v[2].metric("Régimen", reg, help="Volatilidad de hoy vs su nivel normal de largo plazo.")
-            vm = fit["vida_media"]
-            v[3].metric("Un susto se disipa en", "n/d" if not np.isfinite(vm) else "pocos días" if vm < 3 else f"~{vm:.0f} días",
-                        help="Vida media: días para que un salto de volatilidad se reduzca a la mitad.")
-            if fit["gamma"] > 0.02 and fit["gamma"] > fit["alpha"]:
-                st.caption("⚠️ Las caídas le suben la volatilidad más que las subidas (efecto apalancamiento): "
-                           "en una baja, espera movimientos más bruscos.")
-            et = {21: "1 mes", 63: "3 meses", 252: "12 meses"}
-            filas = [{"Plazo": et[h], "Rango probable (50%)": f"{pct(r['P25'], 0)} a {pct(r['P75'], 0)}",
-                      "Precio probable": f"${p_now * (1 + r['P25']):,.0f} – ${p_now * (1 + r['P75']):,.0f}",
-                      "Rango amplio (90%)": f"{pct(r['P5'], 0)} a {pct(r['P95'], 0)}",
-                      "Prob. caer >10%": f"{r['Prob. caída >10%']:.0%}", "Prob. subir >10%": f"{r['Prob. subida >10%']:.0%}"}
-                     for h, r in tab.iterrows()]
-            e1, e2 = st.columns([1.3, 1])
-            e1.dataframe(pd.DataFrame(filas), hide_index=True, width="stretch")
-            fig = go.Figure()
-            for h, r in tab.iterrows():
-                fig.add_trace(go.Bar(y=[et[h]], x=[r["P95"] - r["P5"]], base=[r["P5"]], orientation="h",
-                                     marker_color=GRIS, opacity=.35, showlegend=False, hoverinfo="skip"))
-                fig.add_trace(go.Bar(y=[et[h]], x=[r["P75"] - r["P25"]], base=[r["P25"]], orientation="h",
-                                     marker_color=AZUL, showlegend=False, hoverinfo="skip"))
-            fig.add_vline(x=0, line_color=ROJO, line_width=1)
-            fig.update_layout(barmode="overlay", height=230, margin=dict(t=30, b=10), xaxis_tickformat=".0%",
-                              title="Rango probable (oscuro) y amplio (claro)", yaxis=dict(autorange="reversed"))
-            e2.plotly_chart(fig, width="stretch")
-            st.caption("Cómo leerlo: dice **qué tan ancho** puede ser el movimiento, no hacia dónde. Usa 5 años de precios, "
-                       "volatilidad GJR-GARCH y 4,000 simulaciones con los shocks reales de la acción (colas gordas incluidas). "
-                       "Supone un rendimiento neutral de ~7% anual (el promedio histórico de la bolsa). A 1–3 meses es "
-                       "confiable; a 12 meses se parece a la volatilidad promedio.")
-        else:
-            st.info("No hay suficiente historia de precios (mínimo ~1 año).")
-
-        st.subheader("🧬 ADN de factores (Fama-French 5 + momentum)")
-        ff = load_ff()
-        if ff is not None and G:
-            serie = G[3]
-            r_ = serie[serie.index >= serie.index[-1] - pd.DateOffset(years=3)].pct_change().dropna()
-            o = econ.ff_regression(r_, ff)
-            if o:
-                f1, f2 = st.columns([1, 1.2])
-                with f1:
-                    for frase in econ.ff_lectura(o["cargas"]):
-                        st.markdown("- " + frase)
-                    st.metric("Alpha propio (anual)", pct(o["Alpha anual"]), f"t = {o['Alpha t-stat']:.2f}",
-                              delta_color="off", help="Rendimiento que NO explican los 6 factores. |t| < 2 = no se distingue de cero.")
-                    st.caption(f"Los factores explican el {o['R2']:.0%} de sus movimientos diarios · "
-                               f"{o['desde']:%b %Y} – {o['hasta']:%b %Y}")
-                c_ = o["cargas"].iloc[1:].copy()
-                c_.index = [econ.FF_NOMBRES[k][0] for k in c_.index]
-                fig = go.Figure(go.Bar(x=c_["Carga"], y=c_.index, orientation="h",
-                                       marker_color=[AZUL if abs(t) >= 2 else GRIS for t in c_["t-stat"]],
-                                       text=[f"{b:+.2f}" for b in c_["Carga"]], textposition="outside"))
-                fig.add_vline(x=0, line_color=GRIS, line_width=1)
-                fig.update_layout(title="Exposición a cada factor (oscuro = significativo)", height=280,
-                                  margin=dict(t=40, b=10), yaxis=dict(autorange="reversed"))
-                f2.plotly_chart(fig, width="stretch")
-                st.caption("Regresión de sus rendimientos diarios de 3 años contra los factores de Kenneth French "
-                           "(errores Newey-West). Dice a qué tipo de acción se parece, sin importar cómo la clasifiquen.")
+                st.caption("El momentum no entra al Investment Score: es una capa de timing aparte. "
+                           "Revisa en ⏳ Backtests si esta señal ha funcionado de verdad.")
             else:
-                st.info("Pocos días en común con los datos de Fama-French.")
-        else:
-            st.info("Datos de Fama-French no disponibles por ahora.")
+                st.info("No hay suficiente historia de precios.")
 
-        st.subheader("📊 Lo que esperan los analistas")
-        info = get_quote(ticker)
-        st.caption(f"Datos de analistas actualizados cada 15 min · consulta: {pd.Timestamp.now(tz='America/Mexico_City'):%d-%b %H:%M}")
-        tm, cur = info.get("targetMeanPrice"), info.get("currentPrice") or info.get("regularMarketPrice")
-        lo, hi, na = info.get("targetLowPrice"), info.get("targetHighPrice"), info.get("numberOfAnalystOpinions")
-        if tm and cur:
-            up = tm / cur - 1
-            a = st.columns(4)
-            a[0].metric("Precio actual", money(cur)); a[1].metric("Objetivo a 12 meses (prom.)", money(tm), pct(up),
-                         help="Promedio de los precios objetivo de los analistas, a 12 meses desde que cada uno lo publicó.")
-            a[2].metric("Rango objetivo", f"{money(lo, 0)} – {money(hi, 0)}")
-            a[3].metric("Recomendación", str(info.get("recommendationKey") or "n/d").upper())
-            if lo and hi:
-                disp = (hi - lo) / cur
-                st.write(f"Rango de {pct(lo / cur - 1, 0)} a {pct(hi / cur - 1, 0)} → "
-                         + ("poco acuerdo" if disp > .6 else "acuerdo medio" if disp > .25 else "bastante acuerdo")
-                         + f" · {na or '?'} analistas.")
-            if up < 0: st.error("🔴 Objetivo POR DEBAJO del precio: con el sesgo optimista de los analistas, es mala señal.")
-            elif up < .10: st.warning(f"🟠 Upside tibio ({pct(up, 0)}): por el sesgo optimista del gremio, es señal débil.")
-            else: st.info("🟡 Upside positivo es lo normal (sesgo optimista); no es señal especial.")
-        else:
-            st.info("Sin estimaciones de analistas.")
+        if mostrar("Escenarios"):
+            st.subheader("🌊 Rango de escenarios (volatilidad GJR-GARCH)")
+            try:
+                G = garch_for(ticker)
+            except Exception:
+                G = None
+            if G:
+                fit, tab, p_now, serie = G
+                rel = fit["vol_actual"] / fit["vol_largo"] if fit["vol_largo"] > 0 else 1
+                reg = "🔴 alta" if rel > 1.2 else "🟢 baja" if rel < 0.8 else "⚪ normal"
+                v = st.columns(4)
+                v[0].metric("Volatilidad hoy (anual)", f"{fit['vol_actual']:.0%}")
+                v[1].metric("Volatilidad normal", f"{fit['vol_largo']:.0%}")
+                v[2].metric("Régimen", reg, help="Volatilidad de hoy vs su nivel normal de largo plazo.")
+                vm = fit["vida_media"]
+                v[3].metric("Un susto se disipa en", "n/d" if not np.isfinite(vm) else "pocos días" if vm < 3 else f"~{vm:.0f} días",
+                            help="Vida media: días para que un salto de volatilidad se reduzca a la mitad.")
+                if fit["gamma"] > 0.02 and fit["gamma"] > fit["alpha"]:
+                    st.caption("⚠️ Las caídas le suben la volatilidad más que las subidas (efecto apalancamiento): "
+                               "en una baja, espera movimientos más bruscos.")
+                et = {21: "1 mes", 63: "3 meses", 252: "12 meses"}
+                filas = [{"Plazo": et[h], "Rango probable (50%)": f"{pct(r['P25'], 0)} a {pct(r['P75'], 0)}",
+                          "Precio probable": f"${p_now * (1 + r['P25']):,.0f} – ${p_now * (1 + r['P75']):,.0f}",
+                          "Rango amplio (90%)": f"{pct(r['P5'], 0)} a {pct(r['P95'], 0)}",
+                          "Prob. caer >10%": f"{r['Prob. caída >10%']:.0%}", "Prob. subir >10%": f"{r['Prob. subida >10%']:.0%}"}
+                         for h, r in tab.iterrows()]
+                e1, e2 = st.columns([1.3, 1])
+                e1.dataframe(pd.DataFrame(filas), hide_index=True, width="stretch")
+                fig = go.Figure()
+                for h, r in tab.iterrows():
+                    fig.add_trace(go.Bar(y=[et[h]], x=[r["P95"] - r["P5"]], base=[r["P5"]], orientation="h",
+                                         marker_color=GRIS, opacity=.35, showlegend=False, hoverinfo="skip"))
+                    fig.add_trace(go.Bar(y=[et[h]], x=[r["P75"] - r["P25"]], base=[r["P25"]], orientation="h",
+                                         marker_color=AZUL, showlegend=False, hoverinfo="skip"))
+                fig.add_vline(x=0, line_color=ROJO, line_width=1)
+                fig.update_layout(barmode="overlay", height=230, margin=dict(t=30, b=10), xaxis_tickformat=".0%",
+                                  title="Rango probable (oscuro) y amplio (claro)", yaxis=dict(autorange="reversed"))
+                e2.plotly_chart(fig, width="stretch")
+                st.caption("Cómo leerlo: dice **qué tan ancho** puede ser el movimiento, no hacia dónde. Usa 5 años de precios, "
+                           "volatilidad GJR-GARCH y 4,000 simulaciones con los shocks reales de la acción (colas gordas incluidas). "
+                           "Supone un rendimiento neutral de ~7% anual (el promedio histórico de la bolsa). A 1–3 meses es "
+                           "confiable; a 12 meses se parece a la volatilidad promedio.")
+            else:
+                st.info("No hay suficiente historia de precios (mínimo ~1 año).")
 
-        titulares, stmt = fetch_context(ticker)
-        st.subheader("📰 Termómetro de noticias")
-        sent = sentimiento(titulares) if titulares else None
-        if sent:
-            prom = np.mean([c for _, c, _ in sent])
-            st.write("Titulares recientes: **" + ("🟢 mayormente positivos" if prom > .1 else
-                     "🔴 mayormente negativos" if prom < -.1 else "⚪ mixtos") + "**")
-            for t, c, et in sent: st.write(f"{et} · {t}")
-            st.caption("Señal débil y ruidosa (el mercado descuenta la noticia en segundos). No entra al score.")
-        else:
-            st.info("Sin noticias disponibles.")
-        st.markdown(f"[Noticias en Yahoo](https://finance.yahoo.com/quote/{ticker}/news) · "
-                    f"[Estados financieros](https://finance.yahoo.com/quote/{ticker}/financials) · "
-                    f"[Reportes SEC](https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&ticker={ticker}&type=10-&dateb=&owner=include&count=40)")
+        if mostrar("ADN de factores"):
+            try:
+                G = garch_for(ticker)
+            except Exception:
+                G = None
+            st.subheader("🧬 ADN de factores (Fama-French 5 + momentum)")
+            ff = load_ff()
+            if ff is not None and G:
+                serie = G[3]
+                r_ = serie[serie.index >= serie.index[-1] - pd.DateOffset(years=3)].pct_change().dropna()
+                o = econ.ff_regression(r_, ff)
+                if o:
+                    f1, f2 = st.columns([1, 1.2])
+                    with f1:
+                        for frase in econ.ff_lectura(o["cargas"]):
+                            st.markdown("- " + frase)
+                        st.metric("Alpha propio (anual)", pct(o["Alpha anual"]), f"t = {o['Alpha t-stat']:.2f}",
+                                  delta_color="off", help="Rendimiento que NO explican los 6 factores. |t| < 2 = no se distingue de cero.")
+                        st.caption(f"Los factores explican el {o['R2']:.0%} de sus movimientos diarios · "
+                                   f"{o['desde']:%b %Y} – {o['hasta']:%b %Y}")
+                    c_ = o["cargas"].iloc[1:].copy()
+                    c_.index = [econ.FF_NOMBRES[k][0] for k in c_.index]
+                    fig = go.Figure(go.Bar(x=c_["Carga"], y=c_.index, orientation="h",
+                                           marker_color=[AZUL if abs(t) >= 2 else GRIS for t in c_["t-stat"]],
+                                           text=[f"{b:+.2f}" for b in c_["Carga"]], textposition="outside"))
+                    fig.add_vline(x=0, line_color=GRIS, line_width=1)
+                    fig.update_layout(title="Exposición a cada factor (oscuro = significativo)", height=280,
+                                      margin=dict(t=40, b=10), yaxis=dict(autorange="reversed"))
+                    f2.plotly_chart(fig, width="stretch")
+                    st.caption("Regresión de sus rendimientos diarios de 3 años contra los factores de Kenneth French "
+                               "(errores Newey-West). Dice a qué tipo de acción se parece, sin importar cómo la clasifiquen.")
+                else:
+                    st.info("Pocos días en común con los datos de Fama-French.")
+            else:
+                st.info("Datos de Fama-French no disponibles por ahora.")
 
-        st.subheader("📄 Estados financieros anuales")
-        if stmt is not None and not getattr(stmt, "empty", True) and "Total Revenue" in stmt.index:
-            rev = stmt.loc["Total Revenue"]; ni = stmt.loc["Net Income"] if "Net Income" in stmt.index else rev * np.nan
-            tf = pd.DataFrame({"Año": [c.year for c in stmt.columns], "Ventas": rev.values / 1e9,
-                               "Utilidad neta": ni.values / 1e9}).sort_values("Año")
-            tf["Margen neto"] = tf["Utilidad neta"] / tf["Ventas"]; tf["Crec. ventas"] = tf["Ventas"].pct_change()
-            st.dataframe(tf.style.format({"Ventas": "${:,.1f}B", "Utilidad neta": "${:,.1f}B",
-                                          "Margen neto": "{:.1%}", "Crec. ventas": "{:+.1%}"}, na_rep="—"),
-                         width="stretch", hide_index=True)
-        else:
-            st.info("Sin estados financieros anuales.")
+        if mostrar("Analistas"):
+            st.subheader("📊 Lo que esperan los analistas")
+            info = get_quote(ticker)
+            st.caption(f"Datos de analistas actualizados cada 15 min · consulta: {pd.Timestamp.now(tz='America/Mexico_City'):%d-%b %H:%M}")
+            tm, cur = info.get("targetMeanPrice"), info.get("currentPrice") or info.get("regularMarketPrice")
+            lo, hi, na = info.get("targetLowPrice"), info.get("targetHighPrice"), info.get("numberOfAnalystOpinions")
+            if tm and cur:
+                up = tm / cur - 1
+                a = st.columns(4)
+                a[0].metric("Precio actual", money(cur)); a[1].metric("Objetivo a 12 meses (prom.)", money(tm), pct(up),
+                             help="Promedio de los precios objetivo de los analistas, a 12 meses desde que cada uno lo publicó.")
+                a[2].metric("Rango objetivo", f"{money(lo, 0)} – {money(hi, 0)}")
+                a[3].metric("Recomendación", str(info.get("recommendationKey") or "n/d").upper())
+                if lo and hi:
+                    disp = (hi - lo) / cur
+                    st.write(f"Rango de {pct(lo / cur - 1, 0)} a {pct(hi / cur - 1, 0)} → "
+                             + ("poco acuerdo" if disp > .6 else "acuerdo medio" if disp > .25 else "bastante acuerdo")
+                             + f" · {na or '?'} analistas.")
+                if up < 0: st.error("🔴 Objetivo POR DEBAJO del precio: con el sesgo optimista de los analistas, es mala señal.")
+                elif up < .10: st.warning(f"🟠 Upside tibio ({pct(up, 0)}): por el sesgo optimista del gremio, es señal débil.")
+                else: st.info("🟡 Upside positivo es lo normal (sesgo optimista); no es señal especial.")
+            else:
+                st.info("Sin estimaciones de analistas.")
 
-        st.subheader("⏳ Historia de la acción vs S&P 500 (10 años)")
-        px10, _, _ = get_prices((ticker, "^GSPC"), "10y")
-        hist = backtest_stock(px10[ticker], px10["^GSPC"]) if {ticker, "^GSPC"} <= set(px10.columns) else None
-        if hist:
-            o, sn, mn = hist
-            b = st.columns(4)
-            b[0].metric("CAGR", pct(o["cagr_s"]), f"{pct(o['cagr_s'] - o['cagr_m'])} vs S&P")
-            b[1].metric("Le gana al S&P (ventanas 1 año)", f"{o['win_rate']:.0f}%")
-            b[2].metric("Sharpe", f"{o['sharpe_s']:.2f}", f"S&P {o['sharpe_m']:.2f}", delta_color="off")
-            b[3].metric("Peor caída", pct(o["mdd_s"], 0), f"S&P {pct(o['mdd_m'], 0)}", delta_color="off")
-            b = st.columns(4)
-            b[0].metric("Alpha anual", pct(o["alpha"])); b[1].metric("Beta", f"{o['beta']:.2f}")
-            b[2].metric("Sortino", f"{o['sortino']:.2f}"); b[3].metric("Mejor / peor año", f"{pct(o['best1y'], 0)} / {pct(o['worst1y'], 0)}")
-            h1, h2 = st.columns(2)
-            fig = go.Figure([go.Scatter(x=sn.index, y=sn, name=ticker, line_color=AZUL),
-                             go.Scatter(x=mn.index, y=mn, name="S&P 500", line=dict(color=GRIS, dash="dash"))])
-            fig.update_layout(title="¿En cuánto se convirtió $1?", height=360, margin=dict(t=50, b=10),
-                              legend=dict(orientation="h"))
-            h1.plotly_chart(fig, width="stretch")
-            g = sn.groupby(sn.index.year); ya = g.last() / g.first() - 1
-            fig = px.bar(x=ya.index.astype(str), y=ya.values, title=f"Rendimiento por año de {ticker}",
-                         labels={"x": "", "y": ""}, color=ya.values > 0,
-                         color_discrete_map={True: VERDE, False: ROJO})
-            fig.update_yaxes(tickformat=".0%"); fig.update_layout(height=360, showlegend=False, margin=dict(t=50, b=10))
-            h2.plotly_chart(fig, width="stretch")
-            st.caption("Desempeño PASADO de esta acción; no prueba el score. Sesgo de supervivencia: es una acción que sobrevivió.")
-        else:
-            st.info("No hay suficiente historia de precios.")
+        if mostrar("Noticias"):
+            titulares, stmt = fetch_context(ticker)
+            st.subheader("📰 Termómetro de noticias")
+            sent = sentimiento(titulares) if titulares else None
+            if sent:
+                prom = np.mean([c for _, c, _ in sent])
+                st.write("Titulares recientes: **" + ("🟢 mayormente positivos" if prom > .1 else
+                         "🔴 mayormente negativos" if prom < -.1 else "⚪ mixtos") + "**")
+                for t, c, et in sent: st.write(f"{et} · {t}")
+                st.caption("Señal débil y ruidosa (el mercado descuenta la noticia en segundos). No entra al score.")
+            else:
+                st.info("Sin noticias disponibles.")
+            st.markdown(f"[Noticias en Yahoo](https://finance.yahoo.com/quote/{ticker}/news) · "
+                        f"[Estados financieros](https://finance.yahoo.com/quote/{ticker}/financials) · "
+                        f"[Reportes SEC](https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&ticker={ticker}&type=10-&dateb=&owner=include&count=40)")
+
+        if mostrar("Estados financieros"):
+            titulares, stmt = fetch_context(ticker)
+            st.subheader("📄 Estados financieros anuales")
+            if stmt is not None and not getattr(stmt, "empty", True) and "Total Revenue" in stmt.index:
+                rev = stmt.loc["Total Revenue"]; ni = stmt.loc["Net Income"] if "Net Income" in stmt.index else rev * np.nan
+                tf = pd.DataFrame({"Año": [c.year for c in stmt.columns], "Ventas": rev.values / 1e9,
+                                   "Utilidad neta": ni.values / 1e9}).sort_values("Año")
+                tf["Margen neto"] = tf["Utilidad neta"] / tf["Ventas"]; tf["Crec. ventas"] = tf["Ventas"].pct_change()
+                st.dataframe(tf.style.format({"Ventas": "${:,.1f}B", "Utilidad neta": "${:,.1f}B",
+                                              "Margen neto": "{:.1%}", "Crec. ventas": "{:+.1%}"}, na_rep="—"),
+                             width="stretch", hide_index=True)
+            else:
+                st.info("Sin estados financieros anuales.")
+
+        if mostrar("Historia"):
+            st.subheader("⏳ Historia de la acción vs S&P 500 (10 años)")
+            px10, _, _ = get_prices((ticker, "^GSPC"), "10y")
+            hist = backtest_stock(px10[ticker], px10["^GSPC"]) if {ticker, "^GSPC"} <= set(px10.columns) else None
+            if hist:
+                o, sn, mn = hist
+                b = st.columns(4)
+                b[0].metric("CAGR", pct(o["cagr_s"]), f"{pct(o['cagr_s'] - o['cagr_m'])} vs S&P")
+                b[1].metric("Le gana al S&P (ventanas 1 año)", f"{o['win_rate']:.0f}%")
+                b[2].metric("Sharpe", f"{o['sharpe_s']:.2f}", f"S&P {o['sharpe_m']:.2f}", delta_color="off")
+                b[3].metric("Peor caída", pct(o["mdd_s"], 0), f"S&P {pct(o['mdd_m'], 0)}", delta_color="off")
+                b = st.columns(4)
+                b[0].metric("Alpha anual", pct(o["alpha"])); b[1].metric("Beta", f"{o['beta']:.2f}")
+                b[2].metric("Sortino", f"{o['sortino']:.2f}"); b[3].metric("Mejor / peor año", f"{pct(o['best1y'], 0)} / {pct(o['worst1y'], 0)}")
+                h1, h2 = st.columns(2)
+                fig = go.Figure([go.Scatter(x=sn.index, y=sn, name=ticker, line_color=AZUL),
+                                 go.Scatter(x=mn.index, y=mn, name="S&P 500", line=dict(color=GRIS, dash="dash"))])
+                fig.update_layout(title="¿En cuánto se convirtió $1?", height=360, margin=dict(t=50, b=10),
+                                  legend=dict(orientation="h"))
+                h1.plotly_chart(fig, width="stretch")
+                g = sn.groupby(sn.index.year); ya = g.last() / g.first() - 1
+                fig = px.bar(x=ya.index.astype(str), y=ya.values, title=f"Rendimiento por año de {ticker}",
+                             labels={"x": "", "y": ""}, color=ya.values > 0,
+                             color_discrete_map={True: VERDE, False: ROJO})
+                fig.update_yaxes(tickformat=".0%"); fig.update_layout(height=360, showlegend=False, margin=dict(t=50, b=10))
+                h2.plotly_chart(fig, width="stretch")
+                st.caption("Desempeño PASADO de esta acción; no prueba el score. Sesgo de supervivencia: es una acción que sobrevivió.")
+            else:
+                st.info("No hay suficiente historia de precios.")
 
 # ---------------------------------------------------------------- 2. RANKING
 with seccion(tab_r):
