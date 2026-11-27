@@ -45,6 +45,21 @@ ESC_DIV, ESC_RES, MARCA = "RdYlGn", "rgba(44,111,187,.18)", "black"
 
 # ---- Diseño de prueba (blanco + azul marino, minimalista). NO es permanente: se activa con el interruptor
 # de la barra lateral o con ?diseno=nuevo en la URL. Si no gusta, se borra este bloque y queda todo como antes.
+# ---- Prueba: quitar emojis decorativos (ui_prueba.py). NO es permanente: interruptor o ?emojis=no en la URL.
+import ui_prueba
+importlib_ = __import__("importlib")
+if not hasattr(ui_prueba, "instalar"):
+    importlib_.reload(ui_prueba)
+ui_prueba.instalar()
+_qe = st.query_params.get("emojis", "") == "no"
+st.session_state[ui_prueba.FLAG] = st.sidebar.toggle("Quitar emojis (prueba)", value=_qe,
+    help="Quita los emojis decorativos; deja los que dan información (semáforos, ✅, ⚠️, ❌).")
+if st.session_state[ui_prueba.FLAG] != _qe:
+    if st.session_state[ui_prueba.FLAG]:
+        st.query_params["emojis"] = "no"
+    else:
+        st.query_params.pop("emojis", None)
+
 _qp = st.query_params.get("diseno", "")
 NUEVO = st.sidebar.toggle("🎨 Diseño nuevo (prueba)", value=(_qp == "nuevo"),
                           help="Blanco y azul marino, minimalista. Solo cambia la apariencia, no los cálculos.")

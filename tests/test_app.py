@@ -96,5 +96,6 @@ def test_app(monkeypatch):
     subs = [str(h.value) for h in at.subheader]
     assert any("Rango de escenarios" in x for x in subs) and any("ADN de factores" in x for x in subs)
     # diseño de prueba
-    at.sidebar.toggle[0].set_value(True); at.run(timeout=900)
+    at.sidebar.toggle[0].set_value(True); at.sidebar.toggle[1].set_value(True); at.run(timeout=900)
+    assert not any("🎯" in str(h.value) for h in at.title) and any("🔴" in str(m.value) or "🟢" in str(m.value) or "🟡" in str(m.value) for m in at.metric)
     assert not at.exception
